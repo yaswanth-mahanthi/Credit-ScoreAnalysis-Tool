@@ -5,6 +5,10 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Column;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 @Entity
 @Table(name = "users")
@@ -14,12 +18,18 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @NotBlank
+    @Size(min = 3, max = 40)
+    @Column(nullable = false, unique = true, length = 40)
     private String username;
+    @Column(nullable = false, length = 72)
     private String password;
+    @Email
+    @Column(nullable = false, unique = true, length = 120)
     private String email;
+    @Column(nullable = false, length = 20)
     private String role;
 
-    // Getters and Setters
     public Long getId() {
         return id;
     }

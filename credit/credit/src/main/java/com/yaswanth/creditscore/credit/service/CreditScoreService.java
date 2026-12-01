@@ -1,176 +1,145 @@
 package com.yaswanth.creditscore.credit.service;
 
-// Import necessary Spring and Java classes.
-import org.springframework.scheduling.annotation.Scheduled;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.yaswanth.creditscore.credit.dto.CreditProfileRequest;
 import com.yaswanth.creditscore.credit.dto.CreditScoreDTO;
-import com.yaswanth.creditscore.credit.dto.NotificationDTO;
+import com.yaswanth.creditscore.credit.dto.ScorePreviewResponse;
 import com.yaswanth.creditscore.credit.dto.ScoreHistoryDTO;
 import com.yaswanth.creditscore.credit.entity.CreditScore;
 import com.yaswanth.creditscore.credit.repository.CreditScoreRepository;
-import com.yaswanth.creditscore.credit.client.UserManagementClient;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.data.redis.core.RedisTemplate;
-import reactor.core.publisher.Mono;
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.stream.Collectors;
 
-/**
- * Provides business logic related to credit scores, handling interactions with persistence, caching, and messaging systems.
- */
 @Service
 public class CreditScoreService {
+    private static final Logger log = LoggerFactory.getLogger(CreditScoreService.class);
+    private final CreditScoreRepository repository;
+    private final RedisTemplate<String, Object> redisTemplate;
+    private final CreditScoreEventPublisher eventPublisher;
 
-    @Autowired
-    private CreditScoreRepository creditScoreRepository;
-    @Autowired
-    private KafkaTemplate<String, NotificationDTO> kafkaTemplate;
-    @Autowired
-    private RedisTemplate<String, Object> redisTemplate;
-    private static final Logger logger = LoggerFactory.getLogger(CreditScoreService.class);
-    private static final String CREDIT_SCORE_UPDATE = "credit-score-updates";
-    @Autowired
-    private UserManagementClient userManagementClient;
+    public CreditScoreService(CreditScoreRepository repository, RedisTemplate<String, Object> redisTemplate,
+            CreditScoreEventPublisher eventPublisher) {
+        this.repository = repository;
+        this.redisTemplate = redisTemplate;
+        this.eventPublisher = eventPublisher;
+    }
 
-    /**
-     * Retrieves the latest credit score by user ID from Redis cache or database, then sends an update to Kafka.
-     */
-    public CreditScoreDTO getCreditScoreByEmailId(int userId) {
-        String emailId = userManagementClient.getUserDetails(userId).block();  // Synchronous call to get user details.
-        CreditScore creditScore = (CreditScore) redisTemplate.opsForValue().get(emailId);
-        if (creditScore == null) {
-            logger.info("Fetching from DB");
-            creditScore = creditScoreRepository.findTopByEmailIdOrderByDateDesc(emailId);
-        } else {
-            logger.info("Fetched from Redis");
+    public Optional<CreditScoreDTO> getLatest(int userId) {
+        String key = cacheKey(userId);
+        try {
+            Object cached = redisTemplate.opsForValue().get(key);
+            if (cached instanceof CreditScore score) {
+                return Optional.of(toDto(score));
+            }
+        } catch (Exception exception) {
+            log.warn("Credit score cache read failed; reading from the database", exception);
         }
-        sendToKafka(creditScore.getScore(), emailId);
-        return convertToDTO(creditScore);
-    }
 
-    /**
-     * Sends credit score updates to a Kafka topic.
-     */
-    private void sendToKafka(Long score, String emailId) {
-        NotificationDTO message = new NotificationDTO(score, emailId);
-        kafkaTemplate.send(CREDIT_SCORE_UPDATE, message);
-    }
-
-    /**
-     * Retrieves the latest credit score for a user by ID from the database.
-     */
-    public CreditScoreDTO getCreditScoreByUserId(int userId) {
-        CreditScore creditScore = creditScoreRepository.findTopByUserIdOrderByDateDesc(userId);
-        return convertToDTO(creditScore);
-    }
-
-    /**
-     * Calculates a new credit score, saves it to the database and cache.
-     */
-    public CreditScoreDTO calculateCreditScore(CreditScoreDTO creditScoreDTO) {
-        String emailId = userManagementClient.getUserDetails(creditScoreDTO.getUserId()).block();
-        CreditScore creditScore = convertToEntity(creditScoreDTO);
-        creditScore.setEmailId(emailId);
-        redisTemplate.opsForValue().set(emailId, creditScore);
-        creditScore = creditScoreRepository.save(creditScore);
-        return convertToDTO(creditScore);
-    }
-
-    /**
-     * Updates an existing credit score in the database.
-     */
-    public CreditScoreDTO updateCreditScore(int userId, CreditScoreDTO creditScoreDTO) {
-        CreditScore existingScore = creditScoreRepository.findTopByUserIdOrderByDateDesc(userId);
-        if (existingScore == null) {
-            throw new IllegalArgumentException("Credit score not found");
+        CreditScore score = repository.findTopByUserIdOrderByDateDescIdDesc(userId);
+        if (score == null) {
+            return Optional.empty();
         }
-        existingScore.setScore(creditScoreDTO.getScore());
-        existingScore.setDate(creditScoreDTO.getDate());
-        existingScore = creditScoreRepository.save(existingScore);
-        return convertToDTO(existingScore);
+        cache(key, score);
+        return Optional.of(toDto(score));
     }
 
-    /**
-     * Deletes a credit score by user ID.
-     */
-    public void deleteCreditScoreByUserId(int userId) {
-        creditScoreRepository.deleteByUserId(userId);
+    public CreditScoreDTO calculate(int userId, CreditProfileRequest profile) {
+        long scoreValue = estimateScore(profile);
+        CreditScore score = new CreditScore(userId, scoreValue, LocalDate.now().toString());
+        score = repository.save(score);
+        cache(cacheKey(userId), score);
+        eventPublisher.publish(score);
+        return toDto(score);
     }
 
-    /**
-     * Retrieves the credit score history for a user, transforming each score into a detailed DTO.
-     */
-    public List<ScoreHistoryDTO> getCreditScoreHistoryByUserId(int userId) {
-        List<CreditScore> scoreHistory = creditScoreRepository.findByUserId(userId);
-        return scoreHistory.stream().map(this::convertToScoreHistoryDTO).collect(Collectors.toList());
+    public ScorePreviewResponse preview(int userId, CreditProfileRequest profile) {
+        long estimatedScore = estimateScore(profile);
+        Long currentScore = getLatest(userId).map(CreditScoreDTO::getScore).orElse(null);
+        Long pointsDelta = currentScore == null ? null : estimatedScore - currentScore;
+        return new ScorePreviewResponse(estimatedScore, currentScore, pointsDelta);
     }
 
-    /**
-     * Handles batch processing of credit scores, useful for bulk operations.
-     */
-    public List<CreditScoreDTO> calculateBatchCreditScores(List<CreditScoreDTO> creditScoresDTOs) {
-        List<CreditScore> scores = creditScoresDTOs.stream().map(this::convertToEntity).collect(Collectors.toList());
-        creditScoreRepository.saveAll(scores);
-        return scores.stream().map(this::convertToDTO).collect(Collectors.toList());
+    private long estimateScore(CreditProfileRequest profile) {
+        long totalPayments = (long) profile.getOnTimePayments() + profile.getLatePayments();
+        double paymentHistory = totalPayments == 0 ? 0.5
+                : (double) profile.getOnTimePayments() / totalPayments;
+        double utilization = 1.0 - Math.min(profile.getCreditUtilization(), 100.0) / 100.0;
+        double accountAge = Math.min(profile.getAccountAgeMonths(), 120) / 120.0;
+        double latePaymentFactor = totalPayments == 0 ? 0.5
+                : 1.0 - (double) profile.getLatePayments() / totalPayments;
+
+        return Math.round(300 + 550 * (paymentHistory * 0.4 + utilization * 0.3
+                + accountAge * 0.2 + latePaymentFactor * 0.1));
     }
 
-    /**
-     * Calculates the average credit score of all entries in the database.
-     */
+    public CreditScoreDTO refresh(int userId) {
+        CreditScore score = repository.findTopByUserIdOrderByDateDescIdDesc(userId);
+        if (score == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No credit score found");
+        }
+        score.setDate(LocalDate.now().toString());
+        score = repository.save(score);
+        cache(cacheKey(userId), score);
+        eventPublisher.publish(score);
+        return toDto(score);
+    }
+
+    public CreditScoreDTO update(int userId, CreditScoreDTO update) {
+        if (repository.findTopByUserIdOrderByDateDescIdDesc(userId) == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No credit score found");
+        }
+        CreditScore score = new CreditScore(userId, update.getScore(), LocalDate.now().toString());
+        score = repository.save(score);
+        cache(cacheKey(userId), score);
+        eventPublisher.publish(score);
+        return toDto(score);
+    }
+
+    public List<ScoreHistoryDTO> history(int userId) {
+        return repository.findByUserIdOrderByIdDesc(userId).stream()
+                .map(score -> new ScoreHistoryDTO(score.getScore(), score.getDate()))
+                .collect(Collectors.toList());
+    }
+
+    public CreditScore findLatestEntity(int userId) {
+        CreditScore score = repository.findTopByUserIdOrderByDateDescIdDesc(userId);
+        if (score == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No credit score found");
+        }
+        return score;
+    }
+
     public double getAverageCreditScore() {
-        return creditScoreRepository.findAll().stream().mapToLong(CreditScore::getScore).average().orElse(Double.NaN);
+        return repository.findAll().stream()
+                .map(CreditScore::getScore)
+                .filter(java.util.Objects::nonNull)
+                .mapToLong(Long::longValue)
+                .average()
+                .orElse(0.0);
     }
 
-    /**
-     * Refreshes all credit scores, potentially recalculating or updating them.
-     */
-    public void refreshCreditScores() {
-        List<CreditScore> scores = creditScoreRepository.findAll();
-        scores.forEach(score -> score.setScore(score.getScore() + 1));  // Example update logic.
-        creditScoreRepository.saveAll(scores);
+    private void cache(String key, CreditScore score) {
+        try {
+            redisTemplate.opsForValue().set(key, score);
+        } catch (Exception exception) {
+            log.warn("Credit score cache write failed; score was saved to the database", exception);
+        }
     }
 
-    /**
-     * Converts a CreditScore entity to a CreditScoreDTO.
-     */
-    private CreditScoreDTO convertToDTO(CreditScore creditScore) {
-        return new CreditScoreDTO(creditScore.getUserId(), creditScore.getScore(), creditScore.getDate());
+    private String cacheKey(int userId) {
+        return "credit-score:" + userId;
     }
 
-    /**
-     * Converts a CreditScoreDTO to a CreditScore entity.
-     */
-    private CreditScore convertToEntity(CreditScoreDTO creditScoreDTO) {
-        CreditScore creditScore = new CreditScore();
-        creditScore.setUserId(creditScoreDTO.getUserId());
-        creditScore.setScore(creditScoreDTO.getScore());
-        creditScore.setDate(creditScoreDTO.getDate());
-        return creditScore;
-    }
-
-    /**
-     * Converts a CreditScore entity into a ScoreHistoryDTO.
-     */
-    private ScoreHistoryDTO convertToScoreHistoryDTO(CreditScore creditScore) {
-        ScoreHistoryDTO scoreHistoryDTO = new ScoreHistoryDTO();
-        scoreHistoryDTO.setUserId(creditScore.getUserId());
-        ScoreHistoryDTO.CreditScoreDetails details = new ScoreHistoryDTO.CreditScoreDetails();
-        details.setScore(creditScore.getScore());
-        details.setDate(creditScore.getDate());
-        scoreHistoryDTO.setScores(List.of(details));
-        return scoreHistoryDTO;
-    }
-    
-    /**
-     * Fetches credit scores that were last updated more than 24 hours ago.
-     */
-    public List<CreditScoreDTO> fetchScoresUpdatedMoreThan24HoursAgo() {
-        LocalDateTime twentyFourHoursAgo = LocalDateTime.now().minusHours(24);
-        List<CreditScore> scores = creditScoreRepository.findByLastUpdatedBefore(twentyFourHoursAgo);
-        return scores.stream().map(this::convertToDTO).collect(Collectors.toList());
+    private CreditScoreDTO toDto(CreditScore score) {
+        return new CreditScoreDTO(score.getUserId(), score.getScore(), score.getDate());
     }
 }

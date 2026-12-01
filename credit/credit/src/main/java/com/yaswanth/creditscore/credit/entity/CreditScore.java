@@ -8,6 +8,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 
 @Entity
 @Table(name = "credit_scores")
@@ -19,26 +21,27 @@ public class CreditScore {
     @Column(name = "user_id")
     private int userId;
 
-    @Column(name = "email_id")
-    private String emailId;
-
     @Column(name = "score")
     private Long score;
 
-    @Column(name = "date")
-    private String date;  // Storing date as String for simplicity, consider using LocalDate or LocalDateTime in a real application
+    @Column(name = "score_date")
+    private String date;
 
     @Column(name = "last_updated")
-    private LocalDateTime lastUpdated;  // Timestamp of the last update
-    // Default constructor
+    private LocalDateTime lastUpdated;
     public CreditScore() {
     }
 
-    // Parameterized constructor
     public CreditScore(int userId, Long score, String date) {
         this.userId = userId;
         this.score = score;
         this.date = date;
+    }
+
+    @PrePersist
+    @PreUpdate
+    public void updateTimestamp() {
+        lastUpdated = LocalDateTime.now();
     }
     
     public LocalDateTime getLastUpdated() {
@@ -49,7 +52,6 @@ public class CreditScore {
         this.lastUpdated = lastUpdated;
     }
 
-    // Getters and Setters
     public int getId() {
         return id;
     }
@@ -60,14 +62,6 @@ public class CreditScore {
 
     public int getUserId() {
         return userId;
-    }
-
-    public String getEmailId() {
-        return emailId;
-    }
-
-    public void setEmailId(String emailId) {
-        this.emailId = emailId;
     }
 
     public void setUserId(int userId) {

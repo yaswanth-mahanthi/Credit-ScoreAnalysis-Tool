@@ -1,8 +1,14 @@
 package com.yaswanth.creditscore.credit.dto;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 
 public class CreditScoreDTO {
     private int userId;
+    @NotNull
+    @Min(300)
+    @Max(850)
     private Long score;
     private String date;  // The date when the score was recorded
 

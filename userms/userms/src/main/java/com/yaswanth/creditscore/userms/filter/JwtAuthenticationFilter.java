@@ -19,8 +19,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.Set;
 
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final Set<String> PUBLIC_AUTH_PATHS = Set.of(
+            "/users/register", "/users/login", "/api/users/register", "/api/users/login");
 
     private final String jwtSecret;
 
@@ -29,12 +33,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getServletPath();
+        return "OPTIONS".equalsIgnoreCase(request.getMethod())
+                || PUBLIC_AUTH_PATHS.contains(path)
+                || path.startsWith("/auth/")
+                || path.startsWith("/api/auth/");
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
 
         String header = request.getHeader("Authorization");
 
-        if (header != null && header.startsWith("Bearer ")) {
+        if (header == null || header.isBlank()) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (header.startsWith("Bearer ")) {
             try {
                 String token = header.substring(7);
                 Algorithm algorithm = Algorithm.HMAC256(jwtSecret);
@@ -42,12 +60,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 DecodedJWT jwt = verifier.verify(token);
 
                 String username = jwt.getSubject();
+                String role = jwt.getClaim("role").asString();
+                if (username == null || role == null) {
+                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid access token");
+                    return;
+                }
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
-                        username, null, Collections.singletonList(new SimpleGrantedAuthority("ROLE_USER")));
+                        username, null, Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + role)));
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (JWTVerificationException exception) {
-                // Handle error that occurs during verification
                 SecurityContextHolder.clearContext();
+                response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid access token");
+                return;
             }
         }
 

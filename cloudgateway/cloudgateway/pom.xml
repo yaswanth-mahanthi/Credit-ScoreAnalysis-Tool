@@ -9,11 +9,11 @@
 		<version>3.3.0</version>
 		<relativePath /> <!-- lookup parent from repository -->
 	</parent>
-	<groupId>com.spring</groupId>
+	<groupId>com.yaswanth.creditscore</groupId>
 	<artifactId>cloudgateway</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>cloudgateway</name>
-	<description>Demo project for Spring Boot</description>
+	<description>API gateway for Creditwise services</description>
 	<properties>
 		<java.version>17</java.version>
 	</properties>
@@ -40,6 +40,10 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
 	</dependencies>
 

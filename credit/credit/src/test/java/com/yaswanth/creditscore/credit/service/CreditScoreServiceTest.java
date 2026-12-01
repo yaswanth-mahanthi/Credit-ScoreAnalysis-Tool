@@ -1,114 +1,120 @@
 package com.yaswanth.creditscore.credit.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.mockito.Mockito.*;
+import java.time.LocalDateTime;
 
-import org.aspectj.lang.annotation.Before;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+import com.yaswanth.creditscore.credit.dto.CreditProfileRequest;
+import com.yaswanth.creditscore.credit.entity.CreditScore;
 import com.yaswanth.creditscore.credit.repository.CreditScoreRepository;
 
-import reactor.core.publisher.Mono;
-
-import com.yaswanth.creditscore.credit.client.UserManagementClient;
-import com.yaswanth.creditscore.credit.dto.CreditScoreDTO;
-import com.yaswanth.creditscore.credit.dto.ScoreHistoryDTO;
-import com.yaswanth.creditscore.credit.entity.CreditScore;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.data.redis.core.RedisTemplate;
-import java.util.List;
-import java.util.ArrayList;
-
-public class CreditScoreServiceTest {
-
-    @InjectMocks
-    private CreditScoreService creditScoreService;
-
+@ExtendWith(MockitoExtension.class)
+class CreditScoreServiceTest {
     @Mock
-    private CreditScoreRepository creditScoreRepository;
-
-    @Mock
-    private KafkaTemplate<String, Object> kafkaTemplate;
-
+    private CreditScoreRepository repository;
     @Mock
     private RedisTemplate<String, Object> redisTemplate;
-
     @Mock
-    private UserManagementClient userManagementClient;
+    private ValueOperations<String, Object> valueOperations;
+    @Mock
+    private CreditScoreEventPublisher eventPublisher;
+    @InjectMocks
+    private CreditScoreService service;
 
-    @Before(value = "")
-    public void setUp() {
-        MockitoAnnotations.initMocks(this);
+    @BeforeEach
+    void setUp() {
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
 
     @Test
-    public void testGetCreditScoreByEmailId() {
-        // Setup
-        String emailId = "test@example.com";
-        CreditScore creditScore = new CreditScore();
-        when(userManagementClient.getUserDetails(anyInt())).thenReturn(Mono.just(emailId));
-        when(redisTemplate.opsForValue().get(anyString())).thenReturn(creditScore);
+    void calculatesTheMaximumScoreForAHealthyProfile() {
+        when(repository.save(any(CreditScore.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        CreditProfileRequest profile = new CreditProfileRequest();
+        profile.setOnTimePayments(12);
+        profile.setLatePayments(0);
+        profile.setCreditUtilization(0.0);
+        profile.setAccountAgeMonths(120);
 
-        // Action
-        CreditScoreDTO result = creditScoreService.getCreditScoreByEmailId(1);
-
-        // Assert
-        assertNotNull(result);
-        verify(kafkaTemplate).send(anyString(), any());
+        assertEquals(850, service.calculate(42, profile).getScore());
     }
 
     @Test
-    public void testCalculateCreditScore() {
-        // Setup
-        CreditScoreDTO creditScoreDTO = new CreditScoreDTO(1, 700L, null);
-        when(userManagementClient.getUserDetails(anyInt())).thenReturn(Mono.just("test@example.com"));
-        when(creditScoreRepository.save(any(CreditScore.class))).thenReturn(new CreditScore());
+    void calculatesScoreWhenRedisWriteFails() {
+        when(repository.save(any(CreditScore.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        doThrow(new IllegalArgumentException("Redis serialization failed"))
+                .when(valueOperations).set(anyString(), any());
+        CreditProfileRequest profile = new CreditProfileRequest();
+        profile.setOnTimePayments(12);
+        profile.setLatePayments(0);
+        profile.setCreditUtilization(0.0);
+        profile.setAccountAgeMonths(120);
 
-        // Action
-        CreditScoreDTO result = creditScoreService.calculateCreditScore(creditScoreDTO);
-
-        // Assert
-        assertNotNull(result);
+        assertEquals(850, service.calculate(42, profile).getScore());
     }
 
     @Test
-    public void testDeleteCreditScoreByUserId() {
-        // Action
-        creditScoreService.deleteCreditScoreByUserId(1);
+    void scoreIsScopedToTheAuthenticatedUserId() {
+        when(repository.save(any(CreditScore.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        CreditProfileRequest profile = new CreditProfileRequest();
+        profile.setOnTimePayments(1);
+        profile.setLatePayments(2);
+        profile.setCreditUtilization(100.0);
+        profile.setAccountAgeMonths(0);
 
-        // Assert
-        verify(creditScoreRepository).deleteByUserId(1);
+        assertEquals(42, service.calculate(42, profile).getUserId());
     }
 
     @Test
-    public void testGetCreditScoreHistoryByUserId() {
-        // Setup
-        List<CreditScore> history = new ArrayList<>();
-        history.add(new CreditScore());
-        when(creditScoreRepository.findByUserId(anyInt())).thenReturn(history);
+    void returnsEmptyWhenUserHasNoSavedScore() {
+        when(repository.findTopByUserIdOrderByDateDescIdDesc(42)).thenReturn(null);
 
-        // Action
-        List<ScoreHistoryDTO> result = creditScoreService.getCreditScoreHistoryByUserId(1);
-
-        // Assert
-        assertFalse(result.isEmpty());
+        assertTrue(service.getLatest(42).isEmpty());
     }
 
     @Test
-    public void testGetAverageCreditScore() {
-        // Setup
-        when(creditScoreRepository.findAll()).thenReturn(List.of(new CreditScore(), new CreditScore()));
+    void loadsLatestScoreWhenRedisReadAndWriteFail() {
+        CreditScore score = new CreditScore(42, 720L, "2026-12-01");
+        score.setLastUpdated(LocalDateTime.of(2026, 12, 1, 10, 30));
+        when(valueOperations.get("credit-score:42"))
+                .thenThrow(new IllegalArgumentException("Redis deserialization failed"));
+        when(repository.findTopByUserIdOrderByDateDescIdDesc(42)).thenReturn(score);
+        doThrow(new IllegalArgumentException("Redis serialization failed"))
+                .when(valueOperations).set(anyString(), any());
 
-        // Action
-        double avgScore = creditScoreService.getAverageCreditScore();
-
-        // Assert
-        assertNotNull(avgScore);
+        assertEquals(720, service.getLatest(42).orElseThrow().getScore());
     }
 
-    // Add more tests for other methods...
+    @Test
+    void previewsScoreDeltaWithoutSaving() {
+        when(repository.findTopByUserIdOrderByDateDescIdDesc(42))
+                .thenReturn(new CreditScore(42, 700L, "2026-01-01"));
+        CreditProfileRequest profile = new CreditProfileRequest();
+        profile.setOnTimePayments(12);
+        profile.setLatePayments(0);
+        profile.setCreditUtilization(0.0);
+        profile.setAccountAgeMonths(120);
+
+        var preview = service.preview(42, profile);
+
+        assertEquals(850, preview.getEstimatedScore());
+        assertEquals(700, preview.getCurrentScore());
+        assertEquals(150, preview.getPointsDelta());
+        verify(repository, never()).save(any(CreditScore.class));
+    }
 }

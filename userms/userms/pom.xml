@@ -13,11 +13,11 @@
 
 	<!-- Project's group ID, artifact ID, and version define the coordinates in
 	Maven repository -->
-	<groupId>com.claim</groupId>
-	<artifactId>demo</artifactId>
+	<groupId>com.yaswanth.creditscore</groupId>
+	<artifactId>userms</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>Processing</name>
-	<description>Demo project for Spring Boot</description>
+	<name>userms</name>
+	<description>User registration and JWT authentication service</description>
 
 	<!-- Properties defining the Java SDK version -->
 	<properties>
@@ -45,7 +45,7 @@
 		<dependency>
 			<groupId>com.auth0</groupId>
 			<artifactId>java-jwt</artifactId>
-			<version>3.18.2</version>
+			<version>4.4.0</version>
 		</dependency>
 		<!-- Spring Boot starter for testing -->
 		<dependency>
@@ -59,9 +59,27 @@
 			<scope>runtime</scope>
 		</dependency>
 		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.microsoft.sqlserver</groupId>
+			<artifactId>mssql-jdbc</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
 			<version>2.6.0</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-validation</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
 
 	</dependencies>

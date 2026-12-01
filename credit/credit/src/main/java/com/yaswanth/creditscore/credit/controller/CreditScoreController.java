@@ -1,70 +1,80 @@
 package com.yaswanth.creditscore.credit.controller;
 
-// Import necessary Spring MVC annotations and components.
-import org.springframework.web.bind.annotation.*;
-import com.yaswanth.creditscore.credit.dto.CreditScoreDTO;
-import com.yaswanth.creditscore.credit.dto.ScoreHistoryDTO;
-import com.yaswanth.creditscore.credit.service.CreditScoreService;
-import org.springframework.beans.factory.annotation.Autowired;
 import java.util.List;
 
-/**
- * CreditScoreController handles all web requests related to credit score operations.
- * It routes requests to the appropriate service layer methods and returns responses.
- */
-@RestController  // Marks the class as a REST controller, meaning it's ready to handle HTTP requests.
-@RequestMapping("/score")  // Sets the base path for all methods in this controller.
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.yaswanth.creditscore.credit.dto.CreditInsightResponse;
+import com.yaswanth.creditscore.credit.dto.CreditProfileRequest;
+import com.yaswanth.creditscore.credit.dto.CreditScoreDTO;
+import com.yaswanth.creditscore.credit.dto.ScorePreviewResponse;
+import com.yaswanth.creditscore.credit.dto.ScoreHistoryDTO;
+import com.yaswanth.creditscore.credit.service.CreditInsightService;
+import com.yaswanth.creditscore.credit.service.CreditScoreService;
+
+import jakarta.validation.Valid;
+
+@RestController
+@RequestMapping("/score")
 public class CreditScoreController {
+    private final CreditScoreService creditScoreService;
+    private final CreditInsightService insightService;
 
-    // Automatically injects an instance of CreditScoreService.
-    @Autowired
-    private CreditScoreService creditScoreService;
-
-    // Handles GET requests for retrieving a user's credit score by user ID.
-    @GetMapping("/{userId}")
-    public CreditScoreDTO getCreditScore(@PathVariable int userId) {
-        return creditScoreService.getCreditScoreByUserId(userId);
+    public CreditScoreController(CreditScoreService creditScoreService, CreditInsightService insightService) {
+        this.creditScoreService = creditScoreService;
+        this.insightService = insightService;
     }
 
-    // Handles POST requests to calculate a new credit score based on provided data.
-    @PostMapping("/calculate")
-    public CreditScoreDTO calculateCreditScore(@RequestBody CreditScoreDTO creditScoreDTO) {
-        return creditScoreService.calculateCreditScore(creditScoreDTO);
+    @GetMapping("/me")
+    public ResponseEntity<CreditScoreDTO> getMyScore(Authentication authentication) {
+        return ResponseEntity.of(creditScoreService.getLatest(userId(authentication)));
     }
 
-    // Handles PUT requests to update an existing credit score for a specified user ID.
-    @PutMapping("/{userId}")
-    public CreditScoreDTO updateCreditScore(@PathVariable int userId, @RequestBody CreditScoreDTO creditScoreDTO) {
-        return creditScoreService.updateCreditScore(userId, creditScoreDTO);
+    @PostMapping("/me/calculate")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CreditScoreDTO calculateMyScore(@Valid @RequestBody CreditProfileRequest profile, Authentication authentication) {
+        return creditScoreService.calculate(userId(authentication), profile);
     }
 
-    // Handles DELETE requests to remove a credit score record for a specified user ID.
-    @DeleteMapping("/{userId}")
-    public void deleteCreditScore(@PathVariable int userId) {
-        creditScoreService.deleteCreditScoreByUserId(userId);
+    @PostMapping("/me/preview")
+    public ScorePreviewResponse previewMyScore(@Valid @RequestBody CreditProfileRequest profile, Authentication authentication) {
+        return creditScoreService.preview(userId(authentication), profile);
     }
 
-    // Handles GET requests to fetch the credit score history for a specified user ID.
-    @GetMapping("/history/{userId}")
-    public List<ScoreHistoryDTO> getCreditScoreHistory(@PathVariable int userId) {
-        return creditScoreService.getCreditScoreHistoryByUserId(userId);
+    @PutMapping("/me")
+    public CreditScoreDTO updateMyScore(@Valid @RequestBody CreditScoreDTO update, Authentication authentication) {
+        return creditScoreService.update(userId(authentication), update);
     }
 
-    // Handles POST requests to calculate credit scores in batch from a list of CreditScoreDTO objects.
-    @PostMapping("/batch")
-    public List<CreditScoreDTO> calculateBatchCreditScores(@RequestBody List<CreditScoreDTO> creditScores) {
-        return creditScoreService.calculateBatchCreditScores(creditScores);
+    @PostMapping("/me/refresh")
+    public CreditScoreDTO refreshMyScore(Authentication authentication) {
+        return creditScoreService.refresh(userId(authentication));
     }
 
-    // Handles GET requests to compute the average credit score of all records.
-    @GetMapping("/average")
-    public double getAverageCreditScore() {
+    @GetMapping("/me/history")
+    public List<ScoreHistoryDTO> getMyHistory(Authentication authentication) {
+        return creditScoreService.history(userId(authentication));
+    }
+
+    @GetMapping("/me/insights")
+    public CreditInsightResponse getMyInsights(Authentication authentication) {
+        return insightService.forScore(creditScoreService.findLatestEntity(userId(authentication)));
+    }
+
+    @GetMapping("/admin/average")
+    public double averageScore() {
         return creditScoreService.getAverageCreditScore();
     }
 
-    // Handles PUT requests to refresh all credit scores, possibly recalculating or updating them.
-    @PutMapping("/refresh")
-    public void refreshCreditScores() {
-        creditScoreService.refreshCreditScores();
+    private int userId(Authentication authentication) {
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof Number number) {
+            return number.intValue();
+        }
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid access token");
     }
 }

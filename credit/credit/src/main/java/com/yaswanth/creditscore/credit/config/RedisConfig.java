@@ -1,5 +1,8 @@
 package com.yaswanth.creditscore.credit.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -22,10 +25,13 @@ public class RedisConfig {
      */
     @Bean
     public RedisTemplate<String, Object> redisTemplate(RedisConnectionFactory connectionFactory) {
+        ObjectMapper objectMapper = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         RedisTemplate<String, Object> template = new RedisTemplate<>();
         template.setConnectionFactory(connectionFactory);  // Set the connection factory that manages Redis connections.
         template.setKeySerializer(new StringRedisSerializer());  // Set the key serializer to serialize string keys.
-        template.setValueSerializer(new GenericJackson2JsonRedisSerializer());  // Set the value serializer to serialize values as JSON.
+        template.setValueSerializer(new GenericJackson2JsonRedisSerializer(objectMapper));  // Keep Java time values readable in Redis JSON.
         return template;  // Return the configured RedisTemplate.
     }
 }
