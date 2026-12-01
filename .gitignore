@@ -3,3 +3,4 @@ angular-frontend/node_modules/
 angular-frontend/dist/
 angular-frontend/.angular/
 **/target/
+/.idea
